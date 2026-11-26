@@ -81,6 +81,35 @@
     if (d <= 0) return null;
     return left / d;
   }
+  // The ledger's latest day, as a date string — the demo's "today".
+  function latestDate(m) {
+    var list = monthTx(m);
+    if (!list.length) return m + '-01';
+    return list[list.length - 1].d;
+  }
+  // Spending pace: how fast money is leaving, day by day, against the
+  // plan. Elapsed days run to the ledger's latest day; the plan's pace
+  // is the month's spending budgets (everything except Savings) spread
+  // over the month's days.
+  function spendingPace(m) {
+    var list = monthTx(m);
+    var elapsed = list.length ? Math.max.apply(null, list.map(function (t) { return +t.d.slice(8, 10); })) : 0;
+    var plan = Object.keys(state.budgets).reduce(function (s, k) { return k === 'Savings' ? s : s + state.budgets[k]; }, 0);
+    return {
+      elapsed: elapsed,
+      perDay: elapsed ? totalSpent(m) / elapsed : 0,
+      planned: plan / daysInMonth(m),
+      onTrack: elapsed ? (totalSpent(m) / elapsed) <= (plan / daysInMonth(m)) : true
+    };
+  }
+  // Whole months from the ledger's latest day to a goal's deadline.
+  // A deadline inside the current month still counts as one month.
+  function monthsToGoal(deadline, fromDate) {
+    var a = fromDate.split('-'), b = deadline.split('-');
+    var months = (+b[0] - +a[0]) * 12 + (+b[1] - +a[1]);
+    if (+b[2] < +a[2]) months -= 1;
+    return months < 1 ? 1 : months;
+  }
 
   // Make sure a month exists in the switcher before a transaction lands
   // in it: a month the seeds never had gets its label and length from
@@ -161,6 +190,7 @@
     var due = state.bills.filter(function (b) { return /Due/.test(b.status); });
     var top = donutData.slice(0, 3);
     var perDay = safePerDay(m), dLeft = daysLeft(m);
+    var pace = spendingPace(m);
     var leftNote = dLeft > 0
       ? 'Unspent: ' + saveRate + '% of income · safe to spend ' + money(perDay) + ' a day for the ' + dLeft + (dLeft === 1 ? ' day' : ' days') + ' left'
       : 'Month closed — ' + money(left) + ' unspent';
@@ -180,7 +210,8 @@
     '<canvas class="chart" id="donut" width="520" height="300" role="img" aria-label="Donut chart of spending by category"></canvas>' +
     '<div class="legend">' + donutData.map(function (d) {
       return '<span><i style="background:' + d.color + '"></i>' + esc(d.label) + ' · ' + money(d.v) + '</span>';
-    }).join('') + '</div></div>' +
+    }).join('') + '</div>' +
+    '<p class="small muted" style="margin-top:12px">Pace: ' + money(pace.perDay) + ' a day over the ' + pace.elapsed + ' days so far — ' + (pace.onTrack ? 'inside' : 'above') + ' the ' + money(pace.planned) + ' a day the plan allows.</p></div>' +
     '<div class="card"><h2>Budget health</h2>' +
     top.map(function (d) {
       var b = state.budgets[d.label] || 0, pct = b ? Math.round(d.v / b * 100) : 0;
@@ -308,6 +339,7 @@
         '<p class="muted small">' + esc(g.note) + ' Target date: ' + esc(g.deadline) + '</p>' +
         '<div class="bar"><i style="width:' + pct + '%"></i></div>' +
         '<div class="row-head" style="display:flex;justify-content:space-between;font-size:14px"><span class="num"><b>' + money(g.saved) + '</b> of ' + money(g.target) + ' · ' + pct + '%</span><span class="muted">' + money(left) + ' to go</span></div>' +
+        '<p class="small muted">Saving ' + money(Math.ceil(left / monthsToGoal(g.deadline, latestDate(state.month)))) + ' a month from now reaches it by ' + esc(g.deadline) + '.</p>' +
         '<form class="inline-form goal-add" data-goal="' + g.id + '" style="margin-top:10px"><div class="field"><label>Add money to this goal (USD)</label>' +
         '<input type="number" min="1" step="5" placeholder="100" required></div>' +
         '<button class="btn small" type="submit">Add funds</button></form></div>';
@@ -348,6 +380,15 @@
     insights.push('<b>' + esc(topCat) + '</b> is the biggest spending category at ' + money(cats[topCat]) + ' — ' + Math.round(cats[topCat] / sp * 100) + '% of all spending, and it is mostly fixed (rent).');
     insights.push('Unspent this month: <b>' + Math.round((inc - sp) / inc * 100) + '%</b> of income was not spent (' + money(inc - sp) + ' of ' + money(inc) + ') — ' + money(sv) + ' of it moved to savings on payday.');
     insights.push('Dining out is ' + money(cats.Dining || 0) + ' this month — cooking at home three more nights a month would free about $60 for the vacation fund.');
+    var pace = spendingPace(m);
+    insights.push('Pace check: spending is running at <b>' + money(pace.perDay) + ' a day</b> over the ' + pace.elapsed + ' days so far, against ' + money(pace.planned) + ' a day the plan allows — ' + (pace.onTrack ? 'inside the plan.' : 'above the plan; at this rate the month ends over budget.'));
+    // Top payees: who actually got the money this month, biggest first.
+    var byPayee = {};
+    monthTx(m).forEach(function (t) {
+      if (t.amt < 0 && t.cat !== 'Savings') byPayee[t.payee] = (byPayee[t.payee] || 0) + (-t.amt);
+    });
+    var topPayees = Object.keys(byPayee).sort(function (a, b) { return byPayee[b] - byPayee[a]; }).slice(0, 5);
+    var biggestBuy = monthTx(m).filter(function (t) { return t.amt < 0; }).sort(function (a, b) { return a.amt - b.amt; })[0];
     return '' +
     '<h1>Reports — ' + monthLabel(m) + '</h1>' +
     '<p class="sub">Six months of income vs spending, this month vs last month, and what the numbers are actually saying.</p>' +
@@ -367,6 +408,11 @@
     Object.keys(cats).sort(function (a, b) { return cats[b] - cats[a]; }).map(function (k) {
       return '<tr><td>' + catChip(k) + '</td><td class="r num">' + money(cats[k]) + '</td><td class="r num">' + money(state.budgets[k] || 0) + '</td><td class="r num">' + Math.round(cats[k] / sp * 100) + '%</td></tr>';
     }).join('') + '</tbody></table></div>' +
+    '<div class="card" style="margin-top:16px"><h2>Where it actually went — top payees</h2><table><thead><tr><th>Payee</th><th class="r">Spent</th><th class="r">Share</th></tr></thead><tbody>' +
+    topPayees.map(function (p) {
+      return '<tr><td>' + esc(p) + '</td><td class="r num">' + money(byPayee[p]) + '</td><td class="r num">' + Math.round(byPayee[p] / sp * 100) + '%</td></tr>';
+    }).join('') + '</tbody></table>' +
+    (biggestBuy ? '<p class="small muted" style="margin-top:10px">Biggest single purchase: <b>' + esc(biggestBuy.payee) + '</b> — ' + money(-biggestBuy.amt) + ' on ' + esc(biggestBuy.d) + '.</p>' : '') + '</div>' +
     '<div class="card" style="margin-top:16px"><h2>Month by month — the half-year</h2><table><thead><tr><th>Month</th><th class="r">Income</th><th class="r">Spent</th><th class="r">Not spent</th><th class="r">Share kept</th></tr></thead><tbody>' +
     window.HL.history.map(function (h) {
       var kept = h.income - h.spent;
