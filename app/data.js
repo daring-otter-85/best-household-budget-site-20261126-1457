@@ -2,6 +2,11 @@
 // Two months of real-looking household figures: income, spending by category,
 // savings goals and recurring bills. The app stores edits in localStorage;
 // "Reset demo data" in About restores these seeds.
+//
+// Figures are internally consistent: November 2026 income $8,340.00,
+// spending $4,039.64, savings $450.00, left $3,850.36; October 2026 income
+// $8,120.00, spending $4,161.44, savings $450.00, left $3,508.56. The
+// six-month history below carries the same exact monthly totals.
 (function () {
   'use strict';
 
@@ -12,10 +17,34 @@
     Income: '#2e7d4f', Savings: '#2f5d8a'
   };
 
-  // Monthly category budgets (November 2026 plan).
+  // Month metadata: the single source of truth for labels and month lengths.
+  // The app derives the month switcher, the "days left" math and the
+  // safe-to-spend figure from this table, never from hardcoded values.
+  var MONTH_META = {
+    '2026-10': { label: 'October 2026', days: 31 },
+    '2026-11': { label: 'November 2026', days: 30 }
+  };
+
+  // Monthly category budgets (November 2026 plan). Planned total $5,700
+  // against $8,340 income leaves a $2,640 cushion before unplanned spending.
   var BUDGETS = {
     Housing: 1850, Groceries: 720, Transport: 380, Dining: 260,
     Utilities: 310, Health: 240, Fun: 200, Savings: 900, Kids: 840
+  };
+
+  // One honest line per category: why the plan is what it is. Shown on the
+  // Budget page under each category so the numbers read as decisions, not
+  // just amounts.
+  var BUDGET_NOTES = {
+    Housing: 'Rent is fixed at $1,850 — the one number that never moves.',
+    Groceries: 'Four weekly shops plus Thanksgiving week, which runs higher.',
+    Transport: 'One transit pass and about two tank fills a month.',
+    Dining: 'Two takeout nights and one brunch — the flexible line.',
+    Kids: 'Daycare is $210 a week; soccer fees land in winter league season.',
+    Utilities: 'Power, water and broadband; power varies with the season.',
+    Health: 'Pharmacy runs plus one checkup a month, on rotation.',
+    Fun: 'Matinees, the library sale, small things the family does together.',
+    Savings: 'Payday auto-transfer: $450 on the 1st and 15th, before spending.'
   };
 
   // November 2026 — income and spending. Amounts in USD.
@@ -93,14 +122,18 @@
   ];
 
   // Six-month spending history for the reports chart (Jun–Nov 2026).
+  // October and November carry the exact totals of the ledgers above;
+  // earlier months are the household's own rounded records.
   var HISTORY = [
     { m: 'Jun', income: 7980, spent: 5240 }, { m: 'Jul', income: 8120, spent: 5480 },
     { m: 'Aug', income: 7860, spent: 5310 }, { m: 'Sep', income: 8340, spent: 5660 },
-    { m: 'Oct', income: 8120, spent: 4161 }, { m: 'Nov', income: 8340, spent: 4040 }
+    { m: 'Oct', income: 8120, spent: 4161.44 }, { m: 'Nov', income: 8340, spent: 4039.64 }
   ];
 
   window.HL = {
+    CURRENCY: 'USD',
     CATEGORIES: CATEGORIES, COLORS: COLORS, BUDGETS: BUDGETS,
+    BUDGET_NOTES: BUDGET_NOTES, MONTH_META: MONTH_META,
     seedTx: { '2026-11': TX_NOV, '2026-10': TX_OCT },
     seedGoals: GOALS, seedBills: BILLS, history: HISTORY,
     months: ['2026-10', '2026-11']

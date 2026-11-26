@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2b2620">
+<meta name="color-scheme" content="light">
 <title>Hearth &amp; Ledger — Household Budget</title>
 <meta name="description" content="Hearth & Ledger is a household budget planner for the Alvarez family: track spending, plan each category, save for goals, and see the whole month at a glance. Works fully offline.">
 <link rel="stylesheet" href="style.css">
@@ -10,6 +12,7 @@
 <script src="app.js" defer></script>
 </head>
 <body>
+<a class="skip-link" href="#view">Skip to the budget</a>
 <header class="topbar">
   <div class="wrap topbar-in">
     <a class="brand" href="#/">
@@ -22,6 +25,7 @@
       <a href="#/budget" data-nav="budget">Budget</a>
       <a href="#/goals" data-nav="goals">Goals</a>
       <a href="#/reports" data-nav="reports">Reports</a>
+      <a href="#/about" data-nav="about">About</a>
     </nav>
     <div class="month-switch" role="group" aria-label="Month">
       <button id="month-prev" type="button" aria-label="Previous month">‹</button>
@@ -32,12 +36,11 @@
 </header>
 
 <main class="wrap" id="view" aria-live="polite"></main>
+<noscript><p class="wrap noscript-note">Hearth &amp; Ledger needs JavaScript: the budget, ledger and charts are drawn in your browser, and nothing is sent anywhere. Please enable JavaScript and reload.</p></noscript>
 
 <footer class="wrap foot">
   <p><strong>Hearth &amp; Ledger</strong> — a household budget planner. All figures are the Alvarez family's own demo household data, stored only in this browser (localStorage). No account, no network, nothing leaves your device.</p>
   <p class="foot-links"><a href="#/">Dashboard</a> · <a href="#/transactions">Transactions</a> · <a href="#/budget">Budget planner</a> · <a href="#/goals">Savings goals</a> · <a href="#/reports">Reports</a> · <a href="#/about">About &amp; method</a></p>
 </footer>
-
-<template id="tpl-dashboard"></template>
 </body>
 </html>

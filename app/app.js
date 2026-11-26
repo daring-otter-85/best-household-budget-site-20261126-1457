@@ -1,13 +1,16 @@
 // Hearth & Ledger — single-file app logic (no libraries, no network).
 // Hash routes: #/ dashboard, #/transactions, #/budget, #/goals, #/reports, #/about.
 // State persists in localStorage; "Reset demo data" restores the seeds in data.js.
+// Month labels and month lengths come from data.js (HL.MONTH_META), so the
+// month switcher, the days-left math and the safe-to-spend figure can never
+// disagree about which month is showing.
 (function () {
   'use strict';
 
   var KEY = 'hearth-ledger-v1';
-  var MONTHS = { '2026-10': 'October 2026', '2026-11': 'November 2026' };
-  var ORDER = ['2026-10', '2026-11'];
-  var fmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+  var META = window.HL.MONTH_META;
+  var ORDER = window.HL.months.slice().sort();
+  var fmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: window.HL.CURRENCY || 'USD' });
   var money = function (n) { return fmt.format(n); };
   var moneySigned = function (n) { return (n < 0 ? '−' : '+') + fmt.format(Math.abs(n)); };
   var esc = function (s) {
@@ -55,6 +58,28 @@
   }
   function budgetTotal() {
     return Object.keys(state.budgets).reduce(function (s, k) { return s + state.budgets[k]; }, 0);
+  }
+  function monthLabel(m) { return (META[m] || {}).label || m; }
+  function daysInMonth(m) {
+    if (META[m]) return META[m].days;
+    var p = m.split('-');
+    return new Date(+p[0], +p[1], 0).getDate();
+  }
+  // Days left in the month, counted from the latest transaction the ledger
+  // holds — the demo's "today". Safe to spend per day is what is left
+  // divided by those days: spend up to that each day and the month ends
+  // exactly at zero.
+  function daysLeft(m) {
+    var list = monthTx(m);
+    if (!list.length) return daysInMonth(m);
+    var lastDay = Math.max.apply(null, list.map(function (t) { return +t.d.slice(8, 10); }));
+    return daysInMonth(m) - lastDay;
+  }
+  function safePerDay(m) {
+    var left = income(m) - totalSpent(m) - saved(m);
+    var d = daysLeft(m);
+    if (d <= 0) return null;
+    return left / d;
   }
 
   // ---- charts (canvas, hand-drawn) ----
@@ -109,7 +134,6 @@
 
   // ---- shared bits ----
   function catChip(c) { return '<span class="cat ' + esc(c) + '">' + esc(c) + '</span>'; }
-  function monthLabel() { return MONTHS[state.month]; }
   function txRow(t, i, withDelete) {
     return '<tr><td class="num">' + esc(t.d.slice(5)) + '</td><td>' + esc(t.payee) +
       (t.note ? '<br><span class="muted small">' + esc(t.note) + '</span>' : '') + '</td><td>' + catChip(t.cat) +
@@ -127,16 +151,20 @@
     var recent = monthTx(m).slice(-6).reverse();
     var due = state.bills.filter(function (b) { return /Due/.test(b.status); });
     var top = donutData.slice(0, 3);
+    var perDay = safePerDay(m), dLeft = daysLeft(m);
+    var leftNote = dLeft > 0
+      ? 'Unspent: ' + saveRate + '% of income · safe to spend ' + money(perDay) + ' a day for the ' + dLeft + (dLeft === 1 ? ' day' : ' days') + ' left'
+      : 'Month closed — ' + money(left) + ' unspent';
     return '' +
     '<div class="hero"><div><h1>Good evening, Alvarez family</h1>' +
-    '<p class="sub">Here is ' + monthLabel() + ' at a glance — money in, money out, and what is left for the goals that matter.</p></div>' +
+    '<p class="sub">Here is ' + monthLabel(m) + ' at a glance — money in, money out, and what is left for the goals that matter.</p></div>' +
     '<div class="actions"><a class="btn" href="#/transactions">+ Add transaction</a>' +
     '<a class="btn secondary" href="#/budget">Plan this month</a></div></div>' +
     '<div class="grid g4">' +
-    '<div class="card stat"><div class="label">Income</div><div class="value pos num">' + money(inc) + '</div><div class="note">Paychecks + freelance, ' + monthLabel() + '</div></div>' +
+    '<div class="card stat"><div class="label">Income</div><div class="value pos num">' + money(inc) + '</div><div class="note">Paychecks + freelance, ' + monthLabel(m) + '</div></div>' +
     '<div class="card stat"><div class="label">Spent</div><div class="value num">' + money(sp) + '</div><div class="note">Across ' + Object.keys(cats).length + ' categories</div></div>' +
     '<div class="card stat"><div class="label">Saved</div><div class="value pos num">' + money(sv) + '</div><div class="note">Auto-transfer to emergency fund</div></div>' +
-    '<div class="card stat"><div class="label">Left to use</div><div class="value num ' + (left < 0 ? 'neg' : '') + '">' + money(left) + '</div><div class="note">Unspent: ' + saveRate + '% of income</div></div>' +
+    '<div class="card stat"><div class="label">Left to use</div><div class="value num ' + (left < 0 ? 'neg' : '') + '">' + money(left) + '</div><div class="note">' + leftNote + '</div></div>' +
     '</div>' +
     '<div class="grid g32" style="margin-top:16px">' +
     '<div class="card"><h2>Where the money went</h2>' +
@@ -175,11 +203,24 @@
       var okQ = !q || (t.payee + ' ' + (t.note || '')).toLowerCase().indexOf(q) !== -1;
       return okCat && okQ;
     });
+    // Sorting: newest/oldest by date, or largest/smallest by amount.
+    // The delete button still uses the index into the date-sorted ledger,
+    // so sorting the view can never delete the wrong row.
+    var key = sortState.key, dir = sortState.dir;
+    shown = shown.slice().sort(function (a, b) {
+      if (key === 'amt') return (a.amt - b.amt) * dir;
+      return (a.d < b.d ? -1 : a.d > b.d ? 1 : 0) * dir;
+    });
     var inc = shown.reduce(function (s, t) { return s + (t.amt > 0 ? t.amt : 0); }, 0);
     var out = shown.reduce(function (s, t) { return s + (t.amt < 0 ? -t.amt : 0); }, 0);
+    function sortTh(label, k, cls) {
+      var arrow = key === k ? (dir === 1 ? ' ▲' : ' ▼') : '';
+      var aria = key === k ? ' aria-sort="' + (dir === 1 ? 'ascending' : 'descending') + '"' : '';
+      return '<th class="sortable' + (cls ? ' ' + cls : '') + '" data-sort="' + k + '"' + aria + '>' + label + '<span class="arrow">' + arrow + '</span></th>';
+    }
     return '' +
-    '<h1>Transactions — ' + monthLabel() + '</h1>' +
-    '<p class="sub">Every dollar in and out. Add one below; it saves in this browser and updates the dashboard, budget and reports at once.</p>' +
+    '<h1>Transactions — ' + monthLabel(m) + '</h1>' +
+    '<p class="sub">Every dollar in and out. Add one below; it saves in this browser and updates the dashboard, budget and reports at once. Click a column heading to sort.</p>' +
     '<div class="card" style="margin-bottom:16px"><h2>Add a transaction</h2>' +
     '<form id="add-tx"><div class="form-grid">' +
     '<div class="field"><label for="f-date">Date</label><input id="f-date" type="date" value="' + m + '-26" required></div>' +
@@ -193,7 +234,7 @@
     window.HL.CATEGORIES.map(function (c) { return '<option' + (f.cat === c ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select>' +
     '<span class="muted small num">' + shown.length + ' shown · in ' + money(inc) + ' · out ' + money(out) + '</span>' +
     '<button class="btn ghost small" id="export-csv" type="button">Download CSV</button></div>' +
-    '<div class="card"><table><thead><tr><th>Date</th><th>What</th><th>Category</th><th class="r">Amount</th><th></th></tr></thead><tbody>' +
+    '<div class="card"><table><thead><tr>' + sortTh('Date', 'date') + '<th>What</th><th>Category</th>' + sortTh('Amount', 'amt', 'r') + '<th></th></tr></thead><tbody>' +
     (shown.length ? shown.map(function (t) { return txRow(t, list.indexOf(t), true); }).join('') :
       '<tr><td colspan="5" class="empty">No transactions match. Try a different search or category.</td></tr>') +
     '</tbody></table></div>';
@@ -201,12 +242,14 @@
 
   function vBudget() {
     var m = state.month, cats = spentByCat(m), totalB = budgetTotal(), inc = income(m);
+    var notes = window.HL.BUDGET_NOTES || {};
     var rows = Object.keys(state.budgets).map(function (k) {
       var spent = cats[k] || 0, b = state.budgets[k], pct = b ? Math.round(spent / b * 100) : 0;
       var left = b - spent;
       return '<div class="budget-row"><div class="row-head"><b>' + esc(k) + '</b>' +
         '<span class="num">' + money(spent) + ' of ' + money(b) + ' · ' + (left >= 0 ? money(left) + ' left' : money(-left) + ' over') + '</span></div>' +
         '<div class="bar' + (pct > 100 ? ' over' : pct > 85 ? ' warn' : '') + '"><i style="width:' + Math.min(100, pct) + '%"></i></div>' +
+        (notes[k] ? '<p class="budget-note">' + esc(notes[k]) + '</p>' : '') +
         '<div class="inline-form" style="margin-top:8px"><div class="field"><label>Monthly budget for ' + esc(k) + '</label>' +
         '<input type="number" min="0" step="5" value="' + b + '" data-budget="' + esc(k) + '" aria-label="Budget for ' + esc(k) + '"></div>' +
         '<span class="muted small">' + pct + '% used</span></div></div>';
@@ -215,7 +258,7 @@
     var wants = ['Dining', 'Fun', 'Kids'].reduce(function (s, k) { return s + (state.budgets[k] || 0); }, 0);
     var sv = state.budgets.Savings || 0;
     return '' +
-    '<h1>Budget planner — ' + monthLabel() + '</h1>' +
+    '<h1>Budget planner — ' + monthLabel(m) + '</h1>' +
     '<p class="sub">Plan each category, then change any number — the bars, totals and the 50/30/20 check update immediately.</p>' +
     '<div class="grid g4">' +
     '<div class="card stat"><div class="label">Planned spending</div><div class="value num">' + money(totalB) + '</div><div class="note">All categories incl. savings</div></div>' +
@@ -287,17 +330,17 @@
       return { label: h.m, a: h.income, b: h.spent };
     });
     var insights = [];
-    if (sp < psp) insights.push('Spending fell <b>' + money(psp - sp) + '</b> vs ' + MONTHS[prev] + ' (' + money(psp) + ' → ' + money(sp) + ') — mostly smaller grocery shops and no Halloween spending.');
-    else insights.push('Spending rose <b>' + money(sp - psp) + '</b> vs ' + MONTHS[prev] + '.');
+    if (sp < psp) insights.push('Spending fell <b>' + money(psp - sp) + '</b> vs ' + monthLabel(prev) + ' (' + money(psp) + ' → ' + money(sp) + ') — mostly smaller grocery shops and no Halloween spending.');
+    else insights.push('Spending rose <b>' + money(sp - psp) + '</b> vs ' + monthLabel(prev) + '.');
     insights.push('<b>' + esc(topCat) + '</b> is the biggest spending category at ' + money(cats[topCat]) + ' — ' + Math.round(cats[topCat] / sp * 100) + '% of all spending, and it is mostly fixed (rent).');
     insights.push('Unspent this month: <b>' + Math.round((inc - sp) / inc * 100) + '%</b> of income was not spent (' + money(inc - sp) + ' of ' + money(inc) + ') — ' + money(sv) + ' of it moved to savings on payday.');
     insights.push('Dining out is ' + money(cats.Dining || 0) + ' this month — cooking at home three more nights a month would free about $60 for the vacation fund.');
     return '' +
-    '<h1>Reports — ' + monthLabel() + '</h1>' +
+    '<h1>Reports — ' + monthLabel(m) + '</h1>' +
     '<p class="sub">Six months of income vs spending, this month vs last month, and what the numbers are actually saying.</p>' +
     '<div class="grid g4">' +
-    '<div class="card stat"><div class="label">Income</div><div class="value pos num">' + money(inc) + '</div><div class="note">' + (inc >= pinc ? '+' : '−') + money(Math.abs(inc - pinc)) + ' vs ' + MONTHS[prev] + '</div></div>' +
-    '<div class="card stat"><div class="label">Spent</div><div class="value num">' + money(sp) + '</div><div class="note">' + (sp <= psp ? '−' : '+') + money(Math.abs(sp - psp)) + ' vs ' + MONTHS[prev] + '</div></div>' +
+    '<div class="card stat"><div class="label">Income</div><div class="value pos num">' + money(inc) + '</div><div class="note">' + (inc >= pinc ? '+' : '−') + money(Math.abs(inc - pinc)) + ' vs ' + monthLabel(prev) + '</div></div>' +
+    '<div class="card stat"><div class="label">Spent</div><div class="value num">' + money(sp) + '</div><div class="note">' + (sp <= psp ? '−' : '+') + money(Math.abs(sp - psp)) + ' vs ' + monthLabel(prev) + '</div></div>' +
     '<div class="card stat"><div class="label">Not spent</div><div class="value pos num">' + money(inc - sp) + '</div><div class="note">' + Math.round((inc - sp) / inc * 100) + '% of income</div></div>' +
     '<div class="card stat"><div class="label">Transactions</div><div class="value num">' + monthTx(m).length + '</div><div class="note">' + monthTx(prev).length + ' last month</div></div>' +
     '</div>' +
@@ -307,7 +350,7 @@
     '<p class="small muted" style="margin-top:10px">November is the lightest spending month in the half-year: grocery shops ran smaller than October’s and there was no Halloween spending.</p></div>' +
     '<div class="card"><h2>What the numbers say</h2>' + insights.map(function (s) { return '<div class="insight">' + s + '</div>'; }).join('') + '</div>' +
     '</div>' +
-    '<div class="card" style="margin-top:16px"><h2>Spending by category — ' + monthLabel() + '</h2><table><thead><tr><th>Category</th><th class="r">Spent</th><th class="r">Budget</th><th class="r">Share</th></tr></thead><tbody>' +
+    '<div class="card" style="margin-top:16px"><h2>Spending by category — ' + monthLabel(m) + '</h2><table><thead><tr><th>Category</th><th class="r">Spent</th><th class="r">Budget</th><th class="r">Share</th></tr></thead><tbody>' +
     Object.keys(cats).sort(function (a, b) { return cats[b] - cats[a]; }).map(function (k) {
       return '<tr><td>' + catChip(k) + '</td><td class="r num">' + money(cats[k]) + '</td><td class="r num">' + money(state.budgets[k] || 0) + '</td><td class="r num">' + Math.round(cats[k] / sp * 100) + '%</td></tr>';
     }).join('') + '</tbody></table></div>';
@@ -327,7 +370,7 @@
     '<p><button class="btn secondary" id="reset-demo" type="button">Reset demo data</button> <span class="muted small">Restores the original November figures, clearing your edits.</span></p></div>' +
     '<div class="card"><h2>What each page does</h2>' +
     '<div class="kv"><span><b>Dashboard</b></span><span>Month at a glance</span></div>' +
-    '<div class="kv"><span><b>Transactions</b></span><span>Add, search, filter, delete, CSV</span></div>' +
+    '<div class="kv"><span><b>Transactions</b></span><span>Add, search, filter, delete, CSV, sort</span></div>' +
     '<div class="kv"><span><b>Budget</b></span><span>Category plans + 50/30/20 check</span></div>' +
     '<div class="kv"><span><b>Goals</b></span><span>Savings goals + add funds</span></div>' +
     '<div class="kv"><span><b>Reports</b></span><span>6-month trends + insights</span></div>' +
@@ -341,6 +384,7 @@
   var prevBtn = document.getElementById('month-prev');
   var nextBtn = document.getElementById('month-next');
   var currentFilter = { q: '', cat: 'All' };
+  var sortState = { key: 'date', dir: 1 };
 
   function render() {
     var hash = location.hash || '#/';
@@ -349,7 +393,7 @@
       a.classList.toggle('active', a.getAttribute('data-nav') === (route || 'dashboard') ||
         (route === '' && a.getAttribute('data-nav') === 'dashboard'));
     });
-    monthLabelEl.textContent = monthLabel();
+    monthLabelEl.textContent = monthLabel(state.month);
     prevBtn.disabled = state.month === ORDER[0];
     nextBtn.disabled = state.month === ORDER[ORDER.length - 1];
     var html;
@@ -386,7 +430,10 @@
         var m = date.slice(0, 7);
         if (!state.tx[m]) state.tx[m] = [];
         state.tx[m].push({ d: date, cat: cat, payee: payee, amt: amt, note: note });
-        if (ORDER.indexOf(m) === -1) { ORDER.push(m); ORDER.sort(); MONTHS[m] = new Date(date + 'T00:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' }); }
+        if (ORDER.indexOf(m) === -1) {
+          ORDER.push(m); ORDER.sort();
+          META[m] = { label: new Date(date + 'T00:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' }), days: daysInMonth(m) };
+        }
         state.month = m; save();
         document.getElementById('add-msg').textContent = 'Added ' + moneySigned(amt) + ' — ' + payee + '.';
         render();
@@ -395,6 +442,14 @@
       if (q) q.addEventListener('input', function () { currentFilter.q = q.value; renderKeepFocus('q'); });
       var cf = document.getElementById('cat-filter');
       if (cf) cf.addEventListener('change', function () { currentFilter.cat = cf.value; render(); });
+      view.querySelectorAll('[data-sort]').forEach(function (th) {
+        th.addEventListener('click', function () {
+          var k = th.getAttribute('data-sort');
+          if (sortState.key === k) sortState.dir = -sortState.dir;
+          else { sortState.key = k; sortState.dir = k === 'amt' ? -1 : 1; }
+          render();
+        });
+      });
       view.querySelectorAll('[data-del]').forEach(function (btn) {
         btn.addEventListener('click', function () {
           var idx = parseInt(btn.getAttribute('data-del'), 10);

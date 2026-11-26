@@ -21,6 +21,15 @@ p{margin:0 0 12px}
 .muted{color:var(--muted)} .small{font-size:13px} .num{font-variant-numeric:tabular-nums}
 .pos{color:var(--green)} .neg{color:var(--red)}
 
+/* keyboard users: a visible focus ring everywhere, and a skip link that
+   only appears when tabbed to. */
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:4px}
+.skip-link{position:absolute;left:-9999px;top:0;background:#2b2620;color:#f7f3ec;
+  padding:10px 16px;border-radius:0 0 10px 0;font-weight:600;z-index:50}
+.skip-link:focus{left:0;color:#f7f3ec}
+.noscript-note{background:var(--amber-soft);border:1px solid #ecd9a8;border-radius:10px;
+  padding:14px 18px;margin:18px auto;font-size:14.5px}
+
 /* top bar */
 .topbar{background:#2b2620;color:#f7f3ec;position:sticky;top:0;z-index:20}
 .topbar-in{display:flex;align-items:center;gap:18px;min-height:60px;flex-wrap:wrap}
@@ -69,6 +78,9 @@ th{text-align:left;color:var(--muted);font-weight:600;font-size:12.5px;text-tran
 td{border-bottom:1px solid #f0e9db;padding:9px 6px;vertical-align:top}
 tr:last-child td{border-bottom:0}
 td.r,th.r{text-align:right}
+th.sortable{cursor:pointer;user-select:none;white-space:nowrap}
+th.sortable:hover{color:var(--ink)}
+th.sortable .arrow{font-size:11px;margin-left:3px}
 .cat{display:inline-block;padding:2px 9px;border-radius:20px;font-size:12.5px;font-weight:600;background:var(--blue-soft);color:var(--blue)}
 .cat.Housing{background:#ece4f5;color:var(--purple)} .cat.Groceries{background:var(--green-soft);color:var(--green)}
 .cat.Transport{background:#e0f0ef;color:var(--teal)} .cat.Dining{background:var(--amber-soft);color:var(--amber)}
@@ -86,6 +98,7 @@ td.r,th.r{text-align:right}
 .budget-row .row-head{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
 .budget-row .row-head b{font-size:15px}
 .budget-row .row-head span{font-size:13px;color:var(--muted)}
+.budget-note{font-size:13px;color:var(--muted);margin:2px 0 0}
 
 /* forms */
 form .field{margin-bottom:12px}
@@ -136,4 +149,17 @@ canvas.chart{width:100%;height:auto;display:block}
   .stat .value{font-size:24px}
   .form-grid{grid-template-columns:1fr}
   .rule50{grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *{transition:none !important}
+}
+/* Print: a household budget is often pinned to the fridge. Hide the
+   navigation, forms and buttons; keep the figures and tables. */
+@media print{
+  body{background:#fff}
+  .topbar,.foot,.hero .actions,.toolbar,.inline-form,form .btn,#reset-demo{display:none !important}
+  .card{box-shadow:none;break-inside:avoid}
+  main{padding:0}
+  a{color:var(--ink);text-decoration:none}
 }
