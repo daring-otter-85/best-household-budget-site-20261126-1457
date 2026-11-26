@@ -82,6 +82,15 @@
     return left / d;
   }
 
+  // Make sure a month exists in the switcher before a transaction lands
+  // in it: a month the seeds never had gets its label and length from
+  // the date itself, so it behaves exactly like October and November.
+  function ensureMonth(m, sampleDate) {
+    if (ORDER.indexOf(m) !== -1) return;
+    ORDER.push(m); ORDER.sort();
+    META[m] = { label: new Date(sampleDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' }), days: daysInMonth(m) };
+  }
+
   // ---- charts (canvas, hand-drawn) ----
   function drawDonut(canvas, data) {
     if (!canvas) return;
@@ -190,7 +199,7 @@
     state.bills.map(function (b) {
       return '<div class="kv"><span>' + esc(b.name) + ' <span class="muted small">· due day ' + b.day + '</span></span><b>' + money(b.amt) + ' · ' + esc(b.status) + '</b></div>';
     }).join('') +
-    '<p style="margin-top:12px"><a href="#/budget">Bills live inside the budget plan →</a></p></div>' +
+    '<p style="margin-top:12px"><a href="#/bills">Manage bills →</a></p></div>' +
     '</div>';
   }
 
@@ -234,6 +243,10 @@
     window.HL.CATEGORIES.map(function (c) { return '<option' + (f.cat === c ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select>' +
     '<span class="muted small num">' + shown.length + ' shown · in ' + money(inc) + ' · out ' + money(out) + '</span>' +
     '<button class="btn ghost small" id="export-csv" type="button">Download CSV</button></div>' +
+    '<details class="card" style="margin-bottom:16px"><summary style="cursor:pointer;font-weight:600">Import rows from CSV</summary>' +
+    '<p class="small muted" style="margin-top:10px">Paste rows from a bank export — one per line, in this order: <code>date, payee, category, amount, note</code>. For example: <code>2026-11-27, GreenMart weekly shop, Groceries, -132.40, Weekly shop</code>. A row with a bad date, an unknown category or no amount is skipped; the rest join this month’s ledger.</p>' +
+    '<div class="field"><label for="csv-in">CSV rows</label><textarea id="csv-in" rows="4" placeholder="2026-11-27, GreenMart weekly shop, Groceries, -132.40"></textarea></div>' +
+    '<button class="btn secondary" id="csv-import" type="button">Import rows</button> <span class="muted small" id="csv-msg"></span></details>' +
     '<div class="card"><table><thead><tr>' + sortTh('Date', 'date') + '<th>What</th><th>Category</th>' + sortTh('Amount', 'amt', 'r') + '<th></th></tr></thead><tbody>' +
     (shown.length ? shown.map(function (t) { return txRow(t, list.indexOf(t), true); }).join('') :
       '<tr><td colspan="5" class="empty">No transactions match. Try a different search or category.</td></tr>') +
@@ -353,7 +366,13 @@
     '<div class="card" style="margin-top:16px"><h2>Spending by category — ' + monthLabel(m) + '</h2><table><thead><tr><th>Category</th><th class="r">Spent</th><th class="r">Budget</th><th class="r">Share</th></tr></thead><tbody>' +
     Object.keys(cats).sort(function (a, b) { return cats[b] - cats[a]; }).map(function (k) {
       return '<tr><td>' + catChip(k) + '</td><td class="r num">' + money(cats[k]) + '</td><td class="r num">' + money(state.budgets[k] || 0) + '</td><td class="r num">' + Math.round(cats[k] / sp * 100) + '%</td></tr>';
-    }).join('') + '</tbody></table></div>';
+    }).join('') + '</tbody></table></div>' +
+    '<div class="card" style="margin-top:16px"><h2>Month by month — the half-year</h2><table><thead><tr><th>Month</th><th class="r">Income</th><th class="r">Spent</th><th class="r">Not spent</th><th class="r">Share kept</th></tr></thead><tbody>' +
+    window.HL.history.map(function (h) {
+      var kept = h.income - h.spent;
+      return '<tr><td>' + esc(h.m) + ' 2026</td><td class="r num">' + money(h.income) + '</td><td class="r num">' + money(h.spent) + '</td><td class="r num pos">' + money(kept) + '</td><td class="r num">' + Math.round(kept / h.income * 100) + '%</td></tr>';
+    }).join('') + '</tbody></table>' +
+    '<p class="small muted" style="margin-top:10px">“Not spent” is income minus spending, before the $450 payday auto-transfer moves to savings. November kept the largest share of the half-year — no Halloween spending, and the grocery shops ran smaller than October’s.</p></div>';
   }
 
   function vAbout() {
@@ -367,15 +386,98 @@
     '<ul><li><b>Pay yourself first</b> — $450 moves to the emergency fund on every payday, before spending starts.</li>' +
     '<li><b>One shared ledger</b> — every purchase goes in the Transactions page the day it happens.</li>' +
     '<li><b>A monthly check-in</b> — the Budget page shows each category against its plan; the Reports page compares months.</li></ul>' +
-    '<p><button class="btn secondary" id="reset-demo" type="button">Reset demo data</button> <span class="muted small">Restores the original November figures, clearing your edits.</span></p></div>' +
+    '<p><button class="btn secondary" id="reset-demo" type="button">Reset demo data</button> <span class="muted small">Restores the original November figures, clearing your edits.</span></p>' +
+    '<h2>Back up your budget</h2>' +
+    '<p class="small">Your budget lives only in this browser. Download a backup copy, or restore one you saved before — a file that is not a Hearth &amp; Ledger backup changes nothing.</p>' +
+    '<p><button class="btn secondary" id="backup-download" type="button">Download backup (JSON)</button> ' +
+    '<label class="btn secondary" for="backup-import" style="cursor:pointer">Restore from file</label>' +
+    '<input type="file" id="backup-import" accept=".json,application/json" style="position:absolute;left:-9999px" aria-label="Choose a backup file to restore">' +
+    ' <span class="muted small" id="backup-msg"></span></p></div>' +
     '<div class="card"><h2>What each page does</h2>' +
     '<div class="kv"><span><b>Dashboard</b></span><span>Month at a glance</span></div>' +
     '<div class="kv"><span><b>Transactions</b></span><span>Add, search, filter, delete, CSV, sort</span></div>' +
     '<div class="kv"><span><b>Budget</b></span><span>Category plans + 50/30/20 check</span></div>' +
+    '<div class="kv"><span><b>Bills</b></span><span>Recurring bills + mark paid</span></div>' +
     '<div class="kv"><span><b>Goals</b></span><span>Savings goals + add funds</span></div>' +
     '<div class="kv"><span><b>Reports</b></span><span>6-month trends + insights</span></div>' +
     '<p style="margin-top:14px">Everything runs offline from these files — no account, no server, no tracking. Your edits live only in this browser (localStorage).</p>' +
     '<p class="small muted">Figures are a realistic demo household, made up for this site. Hearth &amp; Ledger is original work: its design, text and numbers are its own.</p></div></div>';
+  }
+
+  // ---- bills: the money that leaves on a schedule ----
+  // A bill is paid when its status starts with "Paid"; anything else counts
+  // as still due. The dashboard's heads-up and the totals here both read
+  // that same rule, so the two pages can never disagree about what is due.
+  function billIsPaid(b) { return /^Paid/.test(b.status || ''); }
+  function shortMonth(m) {
+    if (META[m]) return META[m].label.split(' ')[0].slice(0, 3);
+    var p = m.split('-');
+    return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][(+p[1] || 1) - 1] || '';
+  }
+  function billDueText(b) { return 'Due ' + shortMonth(state.month) + ' ' + b.day; }
+  // Days until the next payday: paydays are the 1st and the 15th. Counted
+  // from the ledger's latest day, the demo's "today", like daysLeft does.
+  function daysToPayday(m) {
+    var list = monthTx(m);
+    var today = list.length ? Math.max.apply(null, list.map(function (t) { return +t.d.slice(8, 10); })) : 1;
+    if (today < 15) return 15 - today;
+    if (today === 15) return 0;
+    return daysInMonth(m) - today + 1;
+  }
+
+  function vBills() {
+    var m = state.month;
+    var bills = state.bills.slice().sort(function (a, b) { return a.day - b.day; });
+    var total = bills.reduce(function (s, b) { return s + b.amt; }, 0);
+    var paidList = bills.filter(billIsPaid);
+    var paidTotal = paidList.reduce(function (s, b) { return s + b.amt; }, 0);
+    var dueList = bills.filter(function (b) { return !billIsPaid(b); });
+    var next = dueList.length ? dueList[0] : null;
+    var payday = daysToPayday(m);
+    var rows = bills.map(function (b) {
+      var idx = state.bills.indexOf(b);
+      var isPaid = billIsPaid(b);
+      return '<tr><td><b>' + esc(b.name) + '</b></td><td>' + catChip(b.cat) + '</td>' +
+        '<td class="num">Day ' + b.day + '</td>' +
+        '<td class="r num">' + money(b.amt) + '</td>' +
+        '<td>' + (isPaid ? '<span class="pill done">Paid ✓</span>' : '<span class="pill behind">Due</span>') +
+        ' <span class="muted small">' + esc(b.status) + '</span></td>' +
+        '<td class="r"><button class="btn small' + (isPaid ? ' secondary' : '') + '" data-bill-toggle="' + idx + '" type="button">' +
+        (isPaid ? 'Mark unpaid' : 'Mark paid') + '</button> ' +
+        '<button class="btn danger small" data-bill-del="' + idx + '" type="button">Delete</button></td></tr>';
+    }).join('');
+    return '' +
+    '<h1>Bills — ' + monthLabel(m) + '</h1>' +
+    '<p class="sub">The money that leaves on a schedule. Mark a bill paid when it clears — the dashboard heads-up, the totals below and the budget page all read the same paid-or-due rule.</p>' +
+    '<div class="grid g4">' +
+    '<div class="card stat"><div class="label">Bills this month</div><div class="value num">' + money(total) + '</div><div class="note">' + bills.length + ' recurring bills</div></div>' +
+    '<div class="card stat"><div class="label">Already paid</div><div class="value pos num">' + money(paidTotal) + '</div><div class="note">' + paidList.length + ' of ' + bills.length + ' bills cleared</div></div>' +
+    '<div class="card stat"><div class="label">Still to pay</div><div class="value num">' + money(total - paidTotal) + '</div><div class="note">' + dueList.length + ' bills left</div></div>' +
+    '<div class="card stat"><div class="label">Next payday</div><div class="value num">' + (payday === 0 ? 'Today' : payday + (payday === 1 ? ' day' : ' days')) + '</div><div class="note">' + (next ? 'Before then: ' + esc(next.name) + ' · ' + money(next.amt) + ' on day ' + next.day : 'Every bill is already paid') + '</div></div>' +
+    '</div>' +
+    '<div class="card" style="margin-top:16px"><div class="table-wrap"><table><thead><tr><th>Bill</th><th>Category</th><th>Due</th><th class="r">Amount</th><th>Status</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
+    '<div class="card" style="margin-top:16px"><h2>Add a recurring bill</h2>' +
+    '<form id="add-bill"><div class="form-grid">' +
+    '<div class="field"><label for="nb-name">Bill name</label><input id="nb-name" type="text" placeholder="e.g. Gym membership" required></div>' +
+    '<div class="field"><label for="nb-amt">Amount (USD)</label><input id="nb-amt" type="number" min="0.01" step="0.01" placeholder="45.00" required></div>' +
+    '<div class="field"><label for="nb-day">Day of month (1–31)</label><input id="nb-day" type="number" min="1" max="31" step="1" value="15" required></div>' +
+    '<div class="field"><label for="nb-cat">Category</label><select id="nb-cat">' + window.HL.CATEGORIES.filter(function (c) { return c !== 'Income' && c !== 'Savings'; }).map(function (c) { return '<option>' + c + '</option>'; }).join('') + '</select></div>' +
+    '</div><button class="btn" type="submit">Add bill</button> <span class="muted small" id="bill-msg"></span></form></div>';
+  }
+
+  // ---- backup: the whole household budget as one JSON file ----
+  // Export downloads everything the app stores (transactions, budgets,
+  // goals, bills, month) so the family can keep a copy outside the
+  // browser. Import reads such a file back, checks its shape first, and
+  // only then replaces what is stored — a bad file changes nothing.
+  function stateToBackup() {
+    return JSON.stringify({ app: 'hearth-ledger', version: 1, month: state.month, tx: state.tx, budgets: state.budgets, goals: state.goals, bills: state.bills }, null, 2);
+  }
+  function backupLooksRight(o) {
+    return o && o.app === 'hearth-ledger' && o.tx && o.budgets && o.goals && o.bills &&
+      typeof o.tx === 'object' && typeof o.budgets === 'object' &&
+      Object.keys(o.budgets).every(function (k) { return isFinite(o.budgets[k]) && o.budgets[k] >= 0; }) &&
+      Array.isArray(o.goals) && Array.isArray(o.bills);
   }
 
   // ---- router ----
@@ -401,6 +503,7 @@
     else if (route === 'budget') html = vBudget();
     else if (route === 'goals') html = vGoals();
     else if (route === 'reports') html = vReports();
+    else if (route === 'bills') html = vBills();
     else if (route === 'about') html = vAbout();
     else html = vDashboard();
     view.innerHTML = html;
@@ -430,10 +533,7 @@
         var m = date.slice(0, 7);
         if (!state.tx[m]) state.tx[m] = [];
         state.tx[m].push({ d: date, cat: cat, payee: payee, amt: amt, note: note });
-        if (ORDER.indexOf(m) === -1) {
-          ORDER.push(m); ORDER.sort();
-          META[m] = { label: new Date(date + 'T00:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' }), days: daysInMonth(m) };
-        }
+        ensureMonth(m, date);
         state.month = m; save();
         document.getElementById('add-msg').textContent = 'Added ' + moneySigned(amt) + ' — ' + payee + '.';
         render();
@@ -471,6 +571,41 @@
         a.download = 'hearth-ledger-' + state.month + '.csv';
         a.click();
         setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+      });
+      var ci = document.getElementById('csv-import');
+      if (ci) ci.addEventListener('click', function () {
+        var raw = document.getElementById('csv-in').value;
+        var added = 0, skipped = 0;
+        raw.split(/\r?\n/).forEach(function (line) {
+          if (!line.trim()) return;
+          var cells = [], cur = '', quoted = false;
+          for (var i = 0; i < line.length; i++) {
+            var ch = line[i];
+            if (ch === '"') { quoted = !quoted; continue; }
+            if (ch === ',' && !quoted) { cells.push(cur); cur = ''; continue; }
+            cur += ch;
+          }
+          cells.push(cur);
+          var d = (cells[0] || '').trim(), payee = (cells[1] || '').trim(), cat = (cells[2] || '').trim();
+          var amt = parseFloat((cells[3] || '').trim());
+          var note = (cells[4] || '').trim();
+          var okDate = /^\d{4}-\d{2}-\d{2}$/.test(d);
+          var okCat = window.HL.CATEGORIES.indexOf(cat) !== -1;
+          if (!okDate || !payee || !okCat || !isFinite(amt) || amt === 0) { skipped++; return; }
+          var mm = d.slice(0, 7);
+          if (!state.tx[mm]) state.tx[mm] = [];
+          state.tx[mm].push({ d: d, cat: cat, payee: payee, amt: amt, note: note });
+          ensureMonth(mm, d);
+          added++;
+        });
+        if (added) { save(); render(); }
+        // Set the message after render(): rendering rebuilds the page and
+        // would wipe a message written to the old elements. Re-open the
+        // import box too, so the result stays visible.
+        var det = document.querySelector('details.card');
+        if (det) det.open = true;
+        var msg = document.getElementById('csv-msg');
+        if (msg) msg.textContent = added ? 'Imported ' + added + ' row' + (added === 1 ? '' : 's') + (skipped ? ', skipped ' + skipped + '.' : '.') : 'Nothing to import — check the format and the categories.';
       });
     }
     if (route === 'budget') {
@@ -513,11 +648,68 @@
         render();
       });
     }
+    if (route === 'bills') {
+      view.querySelectorAll('[data-bill-toggle]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var b = state.bills[parseInt(btn.getAttribute('data-bill-toggle'), 10)];
+          if (!b) return;
+          b.status = billIsPaid(b) ? billDueText(b) : 'Paid';
+          save(); render();
+        });
+      });
+      view.querySelectorAll('[data-bill-del]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var i = parseInt(btn.getAttribute('data-bill-del'), 10);
+          if (i >= 0 && i < state.bills.length) { state.bills.splice(i, 1); save(); render(); }
+        });
+      });
+      var ab = document.getElementById('add-bill');
+      if (ab) ab.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var name = document.getElementById('nb-name').value.trim();
+        var amt = parseFloat(document.getElementById('nb-amt').value);
+        var day = parseInt(document.getElementById('nb-day').value, 10);
+        var cat = document.getElementById('nb-cat').value;
+        if (!name || !isFinite(amt) || amt <= 0 || !isFinite(day) || day < 1 || day > 31) return;
+        state.bills.push({ name: name, amt: amt, day: day, cat: cat, status: billDueText({ day: day }) });
+        save();
+        document.getElementById('bill-msg').textContent = 'Bill added: ' + name + '.';
+        render();
+      });
+    }
     if (route === 'about') {
       var rs = document.getElementById('reset-demo');
       if (rs) rs.addEventListener('click', function () {
         localStorage.removeItem(KEY);
         state = loadState(); save(); render();
+      });
+      var dl = document.getElementById('backup-download');
+      if (dl) dl.addEventListener('click', function () {
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([stateToBackup()], { type: 'application/json' }));
+        a.download = 'hearth-ledger-backup.json';
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+      });
+      var im = document.getElementById('backup-import');
+      if (im) im.addEventListener('change', function () {
+        var file = im.files && im.files[0];
+        var msg = document.getElementById('backup-msg');
+        if (!file) return;
+        var reader = new FileReader();
+        reader.onload = function () {
+          var ok = false;
+          try {
+            var o = JSON.parse(String(reader.result));
+            if (backupLooksRight(o)) {
+              state = { month: o.month || '2026-11', tx: o.tx, budgets: o.budgets, goals: o.goals, bills: o.bills };
+              save(); ok = true;
+            }
+          } catch (e) { ok = false; }
+          if (msg) msg.textContent = ok ? 'Backup restored.' : 'That file is not a Hearth & Ledger backup — nothing changed.';
+          if (ok) render();
+        };
+        reader.readAsText(file);
       });
     }
   }

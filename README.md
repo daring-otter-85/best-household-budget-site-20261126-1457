@@ -19,11 +19,12 @@ No build step, no network requests, no account. Your edits are stored only in th
 ## What it does
 
 - **Dashboard** — income, spending, savings and what's left for November 2026, a spending-by-category donut chart, budget health, recent transactions and upcoming bills. The “Left to use” card also gives a safe-to-spend figure per day for the days left in the month.
-- **Transactions** — a full ledger (28 entries for November, 22 for October) with add / search / filter-by-category / delete, sortable Date and Amount columns, and CSV download. Adding one updates every page at once.
+- **Transactions** — a full ledger (28 entries for November, 22 for October) with add / search / filter-by-category / delete, sortable Date and Amount columns, CSV download and CSV import (paste bank-export rows; bad rows are skipped, good ones join the ledger). Adding one updates every page at once.
 - **Budget** — per-category monthly plans with live progress bars, editable amounts, a one-line note on why each plan is what it is, a 50/30/20 rule check and a take-home-pay calculator.
+- **Bills** — every recurring bill with its due day, amount and paid-or-due status; mark bills paid as they clear, add new ones, delete old ones, and see the next payday countdown.
 - **Goals** — four savings goals (emergency fund, coast vacation, replacement car, kids' college starter) with progress, add-funds, and a create-your-own-goal form.
-- **Reports** — six months of income vs spending on a bar chart, month-over-month comparison, and plain-language insights. The six-month history carries the exact ledger totals for October ($4,161.44) and November ($4,039.64).
-- **About & method** — the household, the method (pay yourself first, one shared ledger, monthly check-in), and a reset-demo-data button.
+- **Reports** — six months of income vs spending on a bar chart, month-over-month comparison, a month-by-month table, and plain-language insights. The six-month history carries the exact ledger totals for October ($4,161.44) and November ($4,039.64).
+- **About & method** — the household, the method (pay yourself first, one shared ledger, monthly check-in), a JSON backup download/restore, and a reset-demo-data button.
 - **Month switcher** — flip between October and November 2026 in the header; every figure recomputes. Month labels and lengths live in one table in `data.js`, so the switcher and the days-left math can never disagree.
 - **Keyboard & print friendly** — skip link, visible focus rings, `aria-sort` on sortable columns, and a print stylesheet that keeps the figures and hides the navigation and forms.
 

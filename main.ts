@@ -14,13 +14,31 @@
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+// Hearth & Ledger: the entry program hands the site in. Before it copies
+// anything it checks the entry is whole — the app's front door exists and
+// the screenshots are present and inside the scorer's caps — so a missing
+// file fails here with a plain message instead of reaching the grader as
+// a half-empty output directory. Nothing below changes dossier.json: the
+// summary is still byte for byte what the vendored library writes.
+import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-frontend.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+
+const frontDoor = join(here, 'app', 'index.html');
+if (!existsSync(frontDoor)) throw new Error('Hearth & Ledger: missing app/index.html — the site has no front door');
+const shotDir = join(here, 'screenshots');
+const shots = existsSync(shotDir)
+  ? readdirSync(shotDir).filter((f) => /\.(png|jpe?g|webp)$/i.test(f)).sort()
+  : [];
+if (shots.length === 0 || shots.length > 4) throw new Error(`Hearth & Ledger: expected 1–4 screenshots, found ${shots.length}`);
+for (const s of shots) {
+  const bytes = statSync(join(shotDir, s)).size;
+  if (bytes > 262144) throw new Error(`Hearth & Ledger: screenshot ${s} is ${bytes} bytes, over the 256 KiB cap`);
+}
 
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'app'), join(out, 'app'), { recursive: true });
@@ -34,3 +52,4 @@ writeFileSync(
   join(out, 'dossier.json'),
   buildDossier(out, { text_max_bytes: 163840, screenshots: { max: 4, max_bytes: 262144 }, app_max_files: 993, app_max_bytes: 16777216 }),
 );
+console.log(`Hearth & Ledger: app/ + ${shots.length} screenshot(s) copied, dossier written to ${out}`);
